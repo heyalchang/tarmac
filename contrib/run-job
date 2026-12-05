@@ -1,0 +1,70 @@
+#!/bin/bash
+# run-job — Structured cron job wrapper with JSONL logging and failure alerts.
+#
+# Usage: run-job <job-name> <command> [args...]
+#
+# Logs each run as a JSON line to $TARMAC_JOBS_LOG
+# (default ~/launchd-jobs/logs/jobs.jsonl):
+#   {"ts":"...","job":"...","exit":0,"duration":12,"output":"..."}
+#
+# On failure (non-zero exit): sends a macOS desktop notification.
+# Output is captured; past 16000 chars the log keeps the first and last 8000.
+
+set -uo pipefail
+
+JOB_NAME="${1:?Usage: run-job <job-name> <command> [args...]}"
+shift
+if [ $# -eq 0 ]; then
+    echo "Usage: run-job <job-name> <command> [args...]" >&2
+    exit 64
+fi
+
+LOG_FILE="${TARMAC_JOBS_LOG:-$HOME/launchd-jobs/logs/jobs.jsonl}"
+LOG_DIR="$(dirname "$LOG_FILE")"
+mkdir -p "$LOG_DIR" 2>/dev/null
+
+START_EPOCH=$(date +%s)
+TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+# Run the command, capture combined output
+OUTPUT=$("$@" 2>&1)
+EXIT_CODE=$?
+
+END_EPOCH=$(date +%s)
+DURATION=$((END_EPOCH - START_EPOCH))
+
+# Write JSONL entry — use python3 for safe JSON encoding. Output arrives on
+# stdin (argv has a size limit) and is cut by characters, keeping the first and
+# last 8000: the start says what the job set out to do, the end how it finished.
+printf '%s' "$OUTPUT" | python3 -c "
+import json, sys
+KEEP = 8000
+output = sys.stdin.buffer.read().decode('utf-8', 'replace')
+if len(output) > 2 * KEEP:
+    elided = len(output) - 2 * KEEP
+    output = output[:KEEP] + f'\n…[{elided} chars elided]…\n' + output[-KEEP:]
+entry = {
+    'ts': '$TS',
+    'job': sys.argv[1],
+    'exit': $EXIT_CODE,
+    'duration': $DURATION,
+    'output': output
+}
+print(json.dumps(entry))
+" "$JOB_NAME" >> "$LOG_FILE"
+LOG_STATUS=$?
+
+# On failure: macOS desktop notification + print output for cron email
+if [ "$EXIT_CODE" -ne 0 ]; then
+    osascript -e "display notification \"$JOB_NAME failed (exit $EXIT_CODE, ${DURATION}s)\" with title \"Cron Failure\"" 2>/dev/null || true
+    echo "FAILED: $JOB_NAME (exit $EXIT_CODE)"
+    echo "$OUTPUT"
+fi
+
+# A run that left no record must not look healthy (python3 missing, log unwritable, disk full).
+if [ "$LOG_STATUS" -ne 0 ]; then
+    echo "run-job: could not write run record to $LOG_FILE" >&2
+    [ "$EXIT_CODE" -eq 0 ] && exit 74
+fi
+
+exit "$EXIT_CODE"

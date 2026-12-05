@@ -1,0 +1,52 @@
+{
+  "name": "@heyalchang/tarmac",
+  "version": "1.1.0",
+  "description": "macOS launchd agent dashboard, auditor, and CLI",
+  "license": "MIT",
+  "author": {
+    "name": "Al Chang",
+    "url": "https://github.com/heyalchang"
+  },
+  "homepage": "https://github.com/heyalchang/tarmac#readme",
+  "repository": "github:heyalchang/tarmac",
+  "type": "module",
+  "bin": {
+    "tarmac": "./tarmac",
+    "tarmac-server": "./dist/index.js"
+  },
+  "files": [
+    "dist/",
+    "launchd.html",
+    "mobile.html",
+    "shared.css",
+    "shared.js",
+    "tarmac",
+    "launchd/",
+    "contrib/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "compile": "tsc -p tsconfig.build.json",
+    "verify": "npm run typecheck && npm run compile && npm test",
+    "start": "tsx index.ts",
+    "dev": "tsx --watch index.ts",
+    "smoke": "node scripts/smoke-check.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@types/node": "~24.19.2",
+    "tsx": "^4.23.15",
+    "typescript": "~7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

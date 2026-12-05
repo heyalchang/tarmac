@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+logs/
+.claude/
+.gstack/
+launchd/com.*.tarmac.plist
+CLAUDE.local.md
+service.json

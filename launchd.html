@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>tarmac</title>
+  <link rel="stylesheet" href="/shared.css">
+  <style>
+
+    :root {
+      --bg: #0d0d0d;
+      --surface: #161616;
+      --border: #2a2a2a;
+      --text: #d4d4d4;
+      --muted: #666;
+      --accent: #4a9eff;
+      --up: #3fb950;
+      --down: #f85149;
+      --warn: #d29922;
+      --idle: #555;
+      --font: "Berkeley Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.5;
+      min-height: 100vh;
+      padding: 32px;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      gap: 16px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    header h1 {
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: 0.08em;
+    }
+    header nav { font-size: 11px; color: var(--muted); margin-left: auto; }
+
+    #stats {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    /* Split layout */
+    .split {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .split-list {
+      width: 320px;
+      flex-shrink: 0;
+      overflow-y: auto;
+      max-height: 440px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+    }
+    .split-detail {
+      flex: 1;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      padding: 16px;
+      overflow-y: auto;
+      max-height: 440px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Group headers */
+    .group-header {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 10px 12px 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .group-header:not(:first-child) {
+      border-top: 1px solid var(--border);
+    }
+
+    /* Job row */
+    .job-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+    .job-row:hover { background: rgba(255,255,255,0.03); }
+    .job-row.selected { background: rgba(74,158,255,0.08); border-left: 2px solid var(--accent); padding-left: 10px; }
+
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot.running { background: var(--up); box-shadow: 0 0 4px var(--up); }
+    .dot.failed { background: var(--down); box-shadow: 0 0 4px var(--down); }
+    .dot.loaded-idle { background: var(--warn); }
+    .dot.not-loaded { background: var(--idle); }
+
+    .job-name {
+      flex: 1;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .job-badge {
+      font-size: 10px;
+      color: var(--muted);
+      background: rgba(255,255,255,0.04);
+      padding: 1px 6px;
+      border-radius: 3px;
+      white-space: nowrap;
+    }
+
+    /* Detail pane */
+    .detail-empty {
+      color: var(--muted);
+      font-style: italic;
+      padding: 40px;
+      text-align: center;
+    }
+    .detail-label {
+      font-size: 14px;
+      font-weight: 500;
+      word-break: break-all;
+      margin-bottom: 6px;
+    }
+    .detail-label .dot {
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    .detail-section { margin-bottom: 4px; }
+    .detail-section h3 {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .detail-row {
+      display: flex;
+      gap: 12px;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .detail-row .k {
+      color: var(--muted);
+      min-width: 68px;
+      flex-shrink: 0;
+    }
+    .detail-row .v { word-break: break-all; }
+
+    /* Controls */
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin: 6px 0;
+    }
+    .controls button {
+      font-family: var(--font);
+      font-size: 11px;
+      padding: 4px 12px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .controls button:hover { border-color: var(--accent); color: var(--accent); }
+    .controls button:disabled { opacity: 0.4; cursor: default; }
+    .controls button:disabled:hover { border-color: var(--border); color: var(--text); }
+    .controls button.danger:hover:not(:disabled) { border-color: var(--down); color: var(--down); }
+    .controls .feedback {
+      font-size: 11px;
+      color: var(--muted);
+      align-self: center;
+    }
+
+    /* Tabbed viewer (stdout / stderr / script) */
+    .viewer { margin-top: 4px; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    .viewer-bar {
+      display: flex;
+      align-items: baseline;
+      gap: 0;
+    }
+    .viewer-tab {
+      font-family: var(--font);
+      font-size: 10px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-bottom: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      border-radius: 3px 3px 0 0;
+    }
+    .viewer-tab.active { background: var(--bg); color: var(--text); }
+    .viewer-path {
+      margin-left: auto;
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 50%;
+      padding: 0 4px 2px;
+    }
+    .viewer-content {
+      font-family: var(--font);
+      font-size: 11px;
+      line-height: 1.4;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 0 4px 4px 4px;
+      padding: 8px;
+      flex: 1;
+      min-height: 80px;
+      overflow: auto;
+      white-space: pre;
+      color: var(--text);
+    }
+    /* Script sub-files within the script tab */
+    .script-file { margin-bottom: 8px; }
+    .script-file-name {
+      font-size: 11px;
+      color: var(--accent);
+      margin-bottom: 2px;
+      cursor: pointer;
+    }
+    .script-file-name:hover { text-decoration: underline; }
+    .script-file-content {
+      font-family: var(--font);
+      font-size: 11px;
+      line-height: 1.4;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 6px;
+      max-height: 160px;
+      overflow: auto;
+      white-space: pre;
+      color: var(--text);
+    }
+    .script-file-content.collapsed { display: none; }
+
+    /* Calendar */
+    .calendar-section { margin-top: 8px; }
+    .calendar-section h2 {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .cal-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    .cal-table th {
+      font-size: 10px;
+      font-weight: 400;
+      color: var(--muted);
+      padding: 3px 2px;
+      text-align: center;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .cal-table td {
+      border: 1px solid var(--border);
+      padding: 1px 2px;
+      height: 20px;
+      vertical-align: middle;
+    }
+    .cal-table .hour-cell {
+      width: 30px;
+      text-align: right;
+      padding-right: 6px;
+      font-size: 10px;
+      color: var(--muted);
+      background: var(--surface);
+    }
+    .cal-table .today { background: rgba(74,158,255,0.04); }
+    .cal-block {
+      display: inline-block;
+      padding: 1px 4px;
+      border-radius: 2px;
+      font-size: 9px;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+      cursor: pointer;
+      line-height: 1.4;
+    }
+    .cal-block:hover { opacity: 0.85; }
+    .cal-legend {
+      display: flex;
+      gap: 14px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .cal-legend-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .cal-swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+    }
+    .schedule-notes {
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .schedule-notes .note-label { color: var(--muted); margin-right: 4px; }
+    .schedule-notes .note-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Gap indicator between non-contiguous hour rows */
+    .cal-gap td {
+      height: 3px;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-top: none;
+      border-bottom: none;
+      background: var(--bg);
+    }
+    .cal-gap .hour-cell {
+      background: var(--bg);
+      border: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>// launchd</h1>
+    <nav><a href="/mobile">mobile</a></nav>
+  </header>
+
+  <div id="stats">loading...</div>
+
+  <div class="split">
+    <div class="split-list" id="job-list"></div>
+    <div class="split-detail" id="detail">
+      <div class="detail-empty">select a job to view details</div>
+    </div>
+  </div>
+
+  <div class="calendar-section" id="calendar-section">
+    <h2>schedule</h2>
+    <div id="calendar"></div>
+    <div class="schedule-notes" id="schedule-notes"></div>
+  </div>
+
+<script src="/shared.js"></script>
+<script>
+  // --- State ---
+  let jobs = [];
+  let selectedLabel = null;
+  let refreshTimer = null;
+
+  const COLORS = ['#4a9eff','#f97316','#a855f7','#22c55e','#ef4444','#eab308','#06b6d4','#ec4899'];
+
+  function esc(s) { return Tarmac.esc(s); }
+
+  let home = '';
+  let prefixes = [];
+  function tildify(s) { return Tarmac.tildify(s, home); }
+
+  function shortLabel(label) { return Tarmac.shortLabel(label, prefixes); }
+
+  // --- Fetch + render ---
+
+  // refreshDetail: true after control actions so the pane picks up new state.
+  // Auto-refresh leaves the open pane alone (avoids clobbering tab/scroll).
+  async function loadInventory({ refreshDetail = false } = {}) {
+    try {
+      const res = await fetch('/api/inventory');
+      const data = await res.json();
+      home = data.home || '';
+      prefixes = Array.isArray(data.prefixes) ? data.prefixes : [];
+      jobs = data.jobs;
+      renderStats(data.stats);
+      renderJobList(data.jobs);
+      renderCalendar(data.jobs);
+      if (refreshDetail && selectedLabel) {
+        const job = jobs.find(j => j.label === selectedLabel);
+        if (job) renderDetail(job);
+      }
+    } catch {
+      document.getElementById('stats').textContent = 'error loading inventory';
+    }
+  }
+
+  function renderStats(stats) {
+    document.getElementById('stats').textContent =
+      `${stats.total} agents · ${stats.running} running · ${stats.loaded} loaded · ${stats.scheduled} scheduled`;
+  }
+
+  // --- Job list ---
+
+  function renderJobList(allJobs) {
+    const el = document.getElementById('job-list');
+    const groups = [
+      { key: 'services', title: 'Your Services', jobs: allJobs.filter(j => j.group === 'services') },
+      { key: 'cron', title: 'Cron Jobs', jobs: allJobs.filter(j => j.group === 'cron') },
+      { key: 'third-party', title: 'Third-Party', jobs: allJobs.filter(j => j.group === 'third-party') },
+    ];
+
+    let html = '';
+    for (const g of groups) {
+      if (g.jobs.length === 0) continue;
+      const run = g.jobs.filter(j => j.health === 'running').length;
+      html += `<div class="group-header">${g.title} (${run}/${g.jobs.length})</div>`;
+      for (const job of g.jobs) {
+        const sel = job.label === selectedLabel ? ' selected' : '';
+        const badge = job.registryMatch
+          ? `:${job.registryMatch.port}`
+          : job.scheduleLabel;
+        const scriptWarn = job.scriptHealth && job.scriptHealth.failed > 0
+          ? `<span class="job-badge" style="color:var(--down);background:rgba(248,81,73,0.1)">${job.scriptHealth.failed}/${job.scriptHealth.total} failed</span>`
+          : '';
+        const staleWarn = job.codeHoursBehind && job.codeHoursBehind >= 72
+          ? `<span class="job-badge" style="color:var(--warn);background:rgba(210,153,34,0.1)">${Math.floor(job.codeHoursBehind / 24)}d stale</span>`
+          : '';
+        html += `<div class="job-row${sel}" data-label="${esc(job.label)}">` +
+          `<span class="dot ${job.health}"></span>` +
+          `<span class="job-name">${esc(shortLabel(job.label))}</span>` +
+          staleWarn + scriptWarn +
+          `<span class="job-badge">${esc(badge)}</span>` +
+          `</div>`;
+      }
+    }
+    el.innerHTML = html;
+  }
+
+  // Event delegation for job list clicks
+  document.getElementById('job-list').addEventListener('click', (e) => {
+    const row = e.target.closest('.job-row');
+    if (!row) return;
+    const label = row.dataset.label;
+    selectedLabel = label;
+    const job = jobs.find(j => j.label === label);
+    if (job) {
+      renderDetail(job);
+      renderJobList(jobs);
+    }
+  });
+
+  // Calendar block clicks — once at module load (container is reused; per-render
+  // listeners would stack on every 10s refresh).
+  document.getElementById('calendar').addEventListener('click', (e) => {
+    const block = e.target.closest('.cal-block');
+    if (block && block.dataset.label) {
+      selectedLabel = block.dataset.label;
+      const job = jobs.find(j => j.label === block.dataset.label);
+      if (job) { renderDetail(job); renderJobList(jobs); }
+    }
+  });
+
+  // --- Detail pane ---
+
+  function renderDetail(job) {
+    const el = document.getElementById('detail');
+
+    const stateStr = job.health === 'running'
+      ? 'running'
+      : job.health === 'failed'
+        ? `failed (exit ${job.lastExitStatus})`
+        : job.health === 'loaded-idle'
+          ? 'idle'
+          : 'not loaded';
+
+    let rows = '';
+    rows += `<div class="detail-row"><span class="k">Schedule</span><span class="v">${esc(job.scheduleLabel)}</span></div>`;
+    rows += `<div class="detail-row"><span class="k">Program</span><span class="v">${esc(tildify(job.program))}</span></div>`;
+    if (job.workingDir) {
+      rows += `<div class="detail-row"><span class="k">WorkDir</span><span class="v">${esc(tildify(job.workingDir))}</span></div>`;
+    }
+    if (job.registryMatch) {
+      rows += `<div class="detail-row"><span class="k">Port</span><span class="v"><a href="${esc(job.registryMatch.url)}" target="_blank">${job.registryMatch.port} → ${esc(job.registryMatch.url)}</a></span></div>`;
+    }
+    if (job.watchPaths) {
+      rows += `<div class="detail-row"><span class="k">Watch</span><span class="v">${job.watchPaths.map(p => esc(tildify(p))).join('<br>')}</span></div>`;
+    }
+
+    // Last run — from log file mtime
+    if (job.lastRunTime) {
+      const d = new Date(job.lastRunTime);
+      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      const h = d.getHours();
+      const h12 = h % 12 || 12;
+      const min = String(d.getMinutes()).padStart(2, '0');
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      const timeStr = `${months[d.getMonth()]} ${d.getDate()}, ${h12}:${min} ${ampm}`;
+      let result = '';
+      if (job.health === 'running') {
+        result = ' (running)';
+      } else if (job.lastExitStatus === 0) {
+        result = ' (success)';
+      } else if (job.lastExitStatus !== null) {
+        result = ' (failed)';
+      }
+      rows += `<div class="detail-row"><span class="k">Last run</span><span class="v">${timeStr}${result}</span></div>`;
+    }
+
+    // State row only when not running — dot inline after name when running
+    if (job.health !== 'running') {
+      rows += `<div class="detail-row"><span class="k">State</span><span class="v"><span class="dot ${job.health}" style="margin-right:4px"></span>${stateStr}</span></div>`;
+    }
+
+    const showDot = job.health === 'running';
+    const headerHtml = `<div class="detail-label">${esc(job.label)}${showDot ? `<span class="dot ${job.health}"></span>` : ''}</div>`;
+
+    const canStart = !job.loaded;
+    const canStop = job.loaded;
+    const canRestart = job.loaded;
+
+    // Build tabs: stdout, stderr (if different), script, runs (for cron/scheduled jobs)
+    const hasSeparateStderr = job.stderrPath && job.stderrPath !== job.stdoutPath;
+    const isCron = job.group === 'cron';
+
+    el.innerHTML = `
+      ${headerHtml}
+      <div class="detail-section">${rows}</div>
+      <div class="controls" id="controls">
+        <button data-action="start" ${canStart ? '' : 'disabled'}>Load</button>
+        <button data-action="stop" class="danger" ${canStop ? '' : 'disabled'}>Unload</button>
+        <button data-action="restart" ${canRestart ? '' : 'disabled'}>Restart</button>
+        ${isCron ? '<button data-action="run">Run Now</button>' : ''}
+        <span class="feedback" id="ctrl-feedback"></span>
+      </div>
+      <div class="viewer" id="viewer">
+        <div class="viewer-bar">
+          ${isCron ? '<button class="viewer-tab active" data-tab="runs">runs</button>' : ''}
+          <button class="viewer-tab${isCron ? '' : ' active'}" data-tab="stdout">stdout</button>
+          ${hasSeparateStderr ? '<button class="viewer-tab" data-tab="stderr">stderr</button>' : ''}
+          <button class="viewer-tab" data-tab="script">script</button>
+          <span class="viewer-path" id="viewer-path">${!isCron && job.stdoutPath ? esc(tildify(job.stdoutPath)) : ''}</span>
+        </div>
+        <div class="viewer-content" id="viewer-content">loading...</div>
+      </div>`;
+
+    // Store paths for tab switching
+    el._viewerPaths = {
+      stdout: job.stdoutPath,
+      stderr: job.stderrPath,
+      script: null,
+    };
+
+    if (isCron) {
+      fetchRuns(job.label);
+    } else {
+      fetchLog(job.label, 'stdout');
+    }
+    // Pre-fetch script data
+    fetchScriptData(job.label);
+  }
+
+  // Event delegation for controls and viewer tabs
+  document.getElementById('detail').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (btn && !btn.disabled && selectedLabel) {
+      controlJob(selectedLabel, btn.dataset.action);
+      return;
+    }
+    const tab = e.target.closest('.viewer-tab');
+    if (tab && selectedLabel) {
+      document.querySelectorAll('.viewer-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      const which = tab.dataset.tab;
+      if (which === 'runs') {
+        showRunsTab();
+      } else if (which === 'script') {
+        showScriptTab();
+      } else {
+        fetchLog(selectedLabel, which);
+        // Update path display
+        const pathEl = document.getElementById('viewer-path');
+        const detail = document.getElementById('detail');
+        const paths = detail._viewerPaths || {};
+        if (pathEl) pathEl.textContent = paths[which] ? tildify(paths[which]) : '';
+      }
+    }
+  });
+
+  // --- Controls ---
+
+  async function controlJob(label, action) {
+    const fb = document.getElementById('ctrl-feedback');
+    if (fb) fb.textContent = `${action}ing...`;
+
+    // Clear state indicators while action is in flight
+    const labelDot = document.querySelector('.detail-label .dot');
+    if (labelDot) labelDot.style.display = 'none';
+    const stateRow = document.querySelector('.detail-row .k');
+    if (stateRow && stateRow.textContent === 'State') {
+      stateRow.closest('.detail-row').style.display = 'none';
+    }
+
+    try {
+      const res = await fetch(`/api/${encodeURIComponent(label)}/${action}`, { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        if (fb) fb.textContent = `${action} ok`;
+      } else {
+        if (fb) fb.textContent = data.error || 'failed';
+      }
+      // Refresh to restore real state (including open detail pane)
+      setTimeout(() => loadInventory({ refreshDetail: true }), 1500);
+    } catch (err) {
+      if (fb) fb.textContent = 'error';
+      setTimeout(() => loadInventory({ refreshDetail: true }), 1500);
+    }
+  }
+
+  // --- Logs ---
+
+  async function fetchLog(label, which) {
+    const contentEl = document.getElementById('viewer-content');
+    const pathEl = document.getElementById('viewer-path');
+    if (!contentEl) return;
+    try {
+      const res = await fetch(`/api/${encodeURIComponent(label)}/log?which=${which}&lines=80`);
+      const data = await res.json();
+      if (pathEl) pathEl.textContent = data.path ? tildify(data.path) : '';
+      if (data.log) {
+        contentEl.textContent = data.log;
+        contentEl.scrollTop = contentEl.scrollHeight;
+      } else {
+        contentEl.textContent = data.path ? '(empty)' : `no ${which} path configured`;
+      }
+    } catch {
+      contentEl.textContent = 'error loading log';
+    }
+  }
+
+  // --- Runs data (for cron jobs) ---
+
+  let cachedRunsData = null;
+
+  async function fetchRuns(label) {
+    cachedRunsData = null;
+    const contentEl = document.getElementById('viewer-content');
+    const pathEl = document.getElementById('viewer-path');
+    if (pathEl) pathEl.textContent = 'jobs.jsonl';
+    if (contentEl) contentEl.textContent = 'loading...';
+    try {
+      const res = await fetch(`/api/${encodeURIComponent(label)}/runs`);
+      cachedRunsData = await res.json();
+      showRunsTab();
+    } catch {
+      if (contentEl) contentEl.textContent = 'error loading runs';
+    }
+  }
+
+  function showRunsTab() {
+    const contentEl = document.getElementById('viewer-content');
+    const pathEl = document.getElementById('viewer-path');
+    if (!contentEl) return;
+    if (pathEl) pathEl.textContent = 'jobs.jsonl';
+
+    const data = cachedRunsData;
+    if (!data || !data.runs || data.runs.length === 0) {
+      contentEl.textContent = data?.type === 'none' ? 'not a run-job/run-dir job' : '(no runs recorded)';
+      return;
+    }
+
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    function fmtTime(ts) { return Tarmac.fmtTime(ts); }
+    function fmtDur(s) { return Tarmac.fmtDur(s); }
+
+    // Group by script name, show most recent first
+    let html = '<div style="font-size:12px;line-height:1.8">';
+    for (const run of data.runs.slice().reverse()) {
+      const ok = run.exit === 0;
+      const dot = ok
+        ? '<span style="color:var(--up)">●</span>'
+        : '<span style="color:var(--down)">✗</span>';
+      const name = esc(run.job.replace(/\.(sh|py|ts|js)$/, ''));
+      const time = fmtTime(run.ts);
+      const dur = fmtDur(run.duration);
+      const exitInfo = ok ? '' : ` <span style="color:var(--down)">exit ${run.exit}</span>`;
+      html += `<div class="run-row" data-output="${esc(run.output || '')}" style="cursor:pointer;padding:1px 0;display:flex;gap:8px">`;
+      html += `<span style="width:12px;text-align:center;flex-shrink:0">${dot}</span>`;
+      html += `<span style="min-width:170px;flex-shrink:0">${name}</span>`;
+      html += `<span style="color:var(--muted);min-width:120px;flex-shrink:0">${time}</span>`;
+      html += `<span style="color:var(--muted);min-width:40px">${dur}</span>`;
+      html += `${exitInfo}`;
+      html += `</div>`;
+    }
+    html += '</div>';
+    contentEl.innerHTML = html;
+
+    // Click to expand output
+    contentEl.querySelectorAll('.run-row').forEach(row => {
+      row.addEventListener('click', () => {
+        const existing = row.nextElementSibling;
+        if (existing && existing.classList.contains('run-output')) {
+          existing.remove();
+          return;
+        }
+        const output = row.dataset.output;
+        if (!output) return;
+        const div = document.createElement('pre');
+        div.className = 'run-output';
+        div.style.cssText = 'font-size:10px;color:var(--muted);padding:4px 0 4px 20px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto;border-bottom:1px solid var(--border);margin-bottom:2px';
+        div.textContent = output;
+        row.after(div);
+      });
+    });
+  }
+
+  // --- Script data (cached per selection) ---
+
+  let cachedScriptData = null;
+
+  async function fetchScriptData(label) {
+    cachedScriptData = null;
+    try {
+      const res = await fetch(`/api/${encodeURIComponent(label)}/script`);
+      cachedScriptData = await res.json();
+    } catch {}
+  }
+
+  function showScriptTab() {
+    const contentEl = document.getElementById('viewer-content');
+    const pathEl = document.getElementById('viewer-path');
+    if (!contentEl) return;
+
+    const data = cachedScriptData;
+    if (!data) {
+      contentEl.textContent = 'loading...';
+      if (pathEl) pathEl.textContent = '';
+      return;
+    }
+
+    if (data.type === 'direct') {
+      contentEl.textContent = [data.program, ...data.args].join(' ');
+      if (pathEl) pathEl.textContent = tildify(data.program);
+      return;
+    }
+
+    // run-job or run-dir: show scripts
+    if (pathEl) {
+      pathEl.textContent = data.directory
+        ? tildify(data.directory)
+        : data.scripts?.[0]?.path ? tildify(data.scripts[0].path) : '';
+    }
+
+    if (!data.scripts || data.scripts.length === 0) {
+      contentEl.textContent = '(no scripts found)';
+      return;
+    }
+
+    // For single script, show content directly
+    if (data.scripts.length === 1) {
+      contentEl.textContent = data.scripts[0].content;
+      return;
+    }
+
+    // Multiple scripts (run-dir): show collapsible list
+    let html = '';
+    for (const script of data.scripts) {
+      const id = 'sc-' + script.name.replace(/[^a-z0-9]/gi, '-');
+      html += `<div class="script-file">` +
+        `<div class="script-file-name" data-toggle="${id}">${esc(script.name)}</div>` +
+        `<pre class="script-file-content" id="${id}">${esc(script.content)}</pre>` +
+        `</div>`;
+    }
+    contentEl.innerHTML = html;
+
+    // Toggle collapse on file name click
+    contentEl.querySelectorAll('.script-file-name').forEach(name => {
+      name.addEventListener('click', () => {
+        const target = document.getElementById(name.dataset.toggle);
+        if (target) target.classList.toggle('collapsed');
+      });
+    });
+  }
+
+  // --- Calendar ---
+
+  function renderCalendar(allJobs) {
+    const calJobs = allJobs.filter(j => j.scheduleType === 'calendar');
+    const intervalJobs = allJobs.filter(j => j.scheduleType === 'interval');
+    const watchJobs = allJobs.filter(j => j.scheduleType === 'watch');
+
+    if (calJobs.length === 0 && intervalJobs.length === 0 && watchJobs.length === 0) {
+      document.getElementById('calendar').innerHTML =
+        '<div style="color:var(--muted);font-size:12px">no scheduled jobs</div>';
+      document.getElementById('schedule-notes').innerHTML = '';
+      return;
+    }
+
+    // Color assignment for all scheduled jobs
+    const allScheduled = [...calJobs, ...intervalJobs, ...watchJobs];
+    const colorMap = {};
+    allScheduled.forEach((j, i) => { colorMap[j.label] = COLORS[i % COLORS.length]; });
+
+    // 7-day window
+    const now = new Date();
+    const days = [];
+    for (let i = -3; i <= 3; i++) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + i);
+      days.push(d);
+    }
+    const todayIndex = 3;
+
+    // Expand calendar intervals into slots: { "dayIdx-hour": [{ label, color, minute }] }
+    const slots = {};
+    for (const job of calJobs) {
+      if (!job.startCalendarInterval) continue;
+      const color = colorMap[job.label];
+      for (const interval of job.startCalendarInterval) {
+        for (let di = 0; di < days.length; di++) {
+          const d = days[di];
+          if (interval.Month !== undefined && d.getMonth() + 1 !== interval.Month) continue;
+          if (interval.Day !== undefined && d.getDate() !== interval.Day) continue;
+          if (interval.Weekday !== undefined && d.getDay() !== interval.Weekday) continue;
+
+          if (interval.Hour !== undefined) {
+            const key = `${di}-${interval.Hour}`;
+            if (!slots[key]) slots[key] = [];
+            slots[key].push({ label: job.label, color, minute: interval.Minute ?? 0 });
+          } else {
+            // No hour = every hour
+            for (let h = 0; h < 24; h++) {
+              const key = `${di}-${h}`;
+              if (!slots[key]) slots[key] = [];
+              slots[key].push({ label: job.label, color, minute: interval.Minute ?? 0 });
+            }
+          }
+        }
+      }
+    }
+
+    // Determine which hours to show (sparse: only hours with events + context + current)
+    const activeHours = new Set();
+    for (const key of Object.keys(slots)) {
+      activeHours.add(parseInt(key.split('-')[1], 10));
+    }
+    activeHours.add(now.getHours());
+
+    // Add 1 hour context around each active hour
+    const withContext = new Set(activeHours);
+    for (const h of activeHours) {
+      if (h > 0) withContext.add(h - 1);
+      if (h < 23) withContext.add(h + 1);
+    }
+    const hoursToShow = [...withContext].sort((a, b) => a - b);
+
+    // Build table
+    const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    let html = '<table class="cal-table"><thead><tr><th></th>';
+    for (let di = 0; di < days.length; di++) {
+      const d = days[di];
+      const cls = di === todayIndex ? ' class="today"' : '';
+      html += `<th${cls}>${dayNames[d.getDay()]} ${d.getDate()}</th>`;
+    }
+    html += '</tr></thead><tbody>';
+
+    let prevHour = -2;
+    for (const hour of hoursToShow) {
+      // Gap indicator for non-contiguous hours
+      if (prevHour >= 0 && hour > prevHour + 1) {
+        html += '<tr class="cal-gap"><td class="hour-cell">⋮</td>';
+        for (let di = 0; di < days.length; di++) html += '<td></td>';
+        html += '</tr>';
+      }
+      prevHour = hour;
+
+      html += `<tr><td class="hour-cell">${String(hour).padStart(2, '0')}</td>`;
+      for (let di = 0; di < days.length; di++) {
+        const cls = di === todayIndex ? ' class="today"' : '';
+        const key = `${di}-${hour}`;
+        const entries = slots[key] || [];
+        let cellHtml = '';
+        for (const entry of entries) {
+          const name = shortLabel(entry.label);
+          const time = `${String(hour).padStart(2,'0')}:${String(entry.minute).padStart(2,'0')}`;
+          cellHtml += `<span class="cal-block" style="background:${entry.color}" data-label="${esc(entry.label)}" title="${esc(name)} at ${time}">${esc(name)}</span>`;
+        }
+        // Now indicator
+        if (di === todayIndex && hour === now.getHours() && !cellHtml) {
+          cellHtml = '<span style="display:block;height:1px;background:var(--accent);opacity:0.4;margin-top:9px"></span>';
+        }
+        html += `<td${cls}>${cellHtml}</td>`;
+      }
+      html += '</tr>';
+    }
+
+    html += '</tbody></table>';
+
+    // Legend
+    html += '<div class="cal-legend">';
+    for (const job of calJobs) {
+      html += `<div class="cal-legend-item"><span class="cal-swatch" style="background:${colorMap[job.label]}"></span>${esc(shortLabel(job.label))} (${esc(job.scheduleLabel)})</div>`;
+    }
+    html += '</div>';
+
+    document.getElementById('calendar').innerHTML = html;
+
+    // Schedule notes for interval and watch jobs
+    let notes = '';
+    if (intervalJobs.length > 0) {
+      notes += '<div><span class="note-label">Recurring:</span> ';
+      notes += intervalJobs.map(j =>
+        `<span class="note-item"><span class="cal-swatch" style="background:${colorMap[j.label]}"></span> ${esc(shortLabel(j.label))} (${esc(j.scheduleLabel)})</span>`
+      ).join(' · ');
+      notes += '</div>';
+    }
+    if (watchJobs.length > 0) {
+      notes += '<div><span class="note-label">File watchers:</span> ';
+      notes += watchJobs.map(j =>
+        `<span class="note-item">${esc(shortLabel(j.label))}</span>`
+      ).join(', ');
+      notes += '</div>';
+    }
+    document.getElementById('schedule-notes').innerHTML = notes;
+  }
+
+  // --- Auto-refresh ---
+
+  function startRefresh() {
+    refreshTimer = setInterval(loadInventory, 10000);
+  }
+
+
+  // --- Init ---
+
+  loadInventory();
+  startRefresh();
+</script>
+</body>
+</html>

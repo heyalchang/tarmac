@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copy to com.<username>.tarmac.plist, fill in __USERNAME__, __HOME__, __NODE__, and __REPO__ (absolute path to this checkout), and copy the finished file into ~/Library/LaunchAgents/ (a real file, not a symlink into this checkout). -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.__USERNAME__.tarmac</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__NODE__</string>
+        <string>__REPO__/node_modules/tsx/dist/cli.mjs</string>
+        <string>index.ts</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>PORT</key>
+        <string>9111</string>
+
+        <!-- Optional overrides:
+        <key>TARMAC_LABEL_PREFIXES</key>
+        <string>com.__USERNAME__.</string>
+        <key>TARMAC_ORIGIN</key>
+        <string>http://tarmac.example</string>
+        <key>TARMAC_EXPECTED_NODE</key>
+        <string>/node@24/</string>
+        <key>TARMAC_JOBS_LOG</key>
+        <string>__HOME__/launchd-jobs/logs/jobs.jsonl</string>
+        <key>TARMAC_REGISTRY</key>
+        <string>__HOME__/.config/service-hub/registry.json</string>
+        <key>TARMAC_SELF_LABEL</key>
+        <string>com.__USERNAME__.tarmac</string>
+        -->
+    </dict>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__REPO__/logs/server.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__REPO__/logs/server.stderr.log</string>
+</dict>
+</plist>

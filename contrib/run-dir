@@ -1,0 +1,36 @@
+#!/bin/bash
+# run-dir — run-parts replacement that uses run-job for structured logging.
+#
+# Usage: run-dir <directory>
+#
+# Runs every executable file in <directory> (skips non-executable, dotfiles).
+# Each script is wrapped with run-job using the filename as the job name.
+# Failures are logged and notified but don't stop other scripts from running.
+
+set -uo pipefail
+
+DIR="${1:?Usage: run-dir <directory>}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RUN_JOB="$SCRIPT_DIR/run-job"
+
+if [ ! -d "$DIR" ]; then
+    echo "run-dir: not a directory: $DIR" >&2
+    exit 1
+fi
+
+FAILURES=0
+
+for f in "$DIR"/*; do
+    [ -f "$f" ] || continue       # skip non-files
+    [ -x "$f" ] || continue       # skip non-executable
+    basename=$(basename "$f")
+    case "$basename" in
+        .*) continue ;;           # skip dotfiles
+        *.txt) continue ;;        # skip notes (tarmac hides them too)
+    esac
+
+    "$RUN_JOB" "$basename" "$f" || FAILURES=$((FAILURES + 1))
+done
+
+# Cap at 255 — bash exit status wraps mod 256, so 256 failures would read as 0.
+exit $(( FAILURES > 255 ? 255 : FAILURES ))

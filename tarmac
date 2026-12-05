@@ -1,0 +1,327 @@
+#!/bin/bash
+# tarmac — CLI for the tarmac launchd dashboard
+# Queries the same API the web UI uses.
+
+set -euo pipefail
+
+VERSION="1.1.0"
+BASE="${TARMAC_URL:-http://localhost:9111}"
+
+usage() {
+  cat <<'EOF'
+tarmac — launchd agent dashboard CLI
+
+Usage:
+  tarmac list [--json]           All jobs grouped by category
+  tarmac status <label> [--json] Detail for one job
+  tarmac logs <label> [stderr]   Tail stdout (or stderr) log
+  tarmac script <label>          Show script content
+  tarmac start <label>           Load (bootstrap) a job
+  tarmac stop <label>            Unload (bootout) a job
+  tarmac restart <label>         Kill + restart a running job
+  tarmac run <label>             Trigger an immediate run (kickstart, no kill)
+  tarmac audit [--json]          Health audit — issues, staleness, mismatches
+  tarmac --version               Print version
+
+Labels can be partial — "foo" matches "com.example.foo".
+EOF
+}
+
+require_jq() {
+  command -v jq >/dev/null 2>&1 || { echo "error: jq required" >&2; exit 1; }
+}
+
+require_label() {
+  local command="$1"
+  local label="${2:-}"
+  if [[ -z "$label" ]]; then
+    echo "usage: tarmac $command <label>" >&2
+    exit 1
+  fi
+}
+
+# Resolve a partial label to full label
+resolve_label() {
+  local partial="$1"
+  require_jq
+  local inventory
+  inventory=$(curl -sf "$BASE/api/inventory") || { echo "error: cannot reach tarmac at $BASE" >&2; exit 1; }
+
+  # Exact match first
+  local exact
+  exact=$(echo "$inventory" | jq -r --arg p "$partial" '.jobs[] | select(.label == $p) | .label')
+  if [[ -n "$exact" ]]; then echo "$exact"; return; fi
+
+  # Substring match
+  local matches
+  matches=$(echo "$inventory" | jq -r --arg p "$partial" '[.jobs[] | select(.label | contains($p)) | .label] | .[]')
+  local count
+  count=$(echo "$matches" | grep -c . || true)
+
+  if [[ "$count" -eq 0 ]]; then
+    echo "error: no job matching '$partial'" >&2; exit 1
+  elif [[ "$count" -eq 1 ]]; then
+    echo "$matches"
+  else
+    echo "error: ambiguous — matches:" >&2
+    echo "$matches" >&2
+    exit 1
+  fi
+}
+
+cmd_list() {
+  require_jq
+  local inventory
+  inventory=$(curl -sf "$BASE/api/inventory") || { echo "error: cannot reach tarmac at $BASE" >&2; exit 1; }
+
+  if [[ "${1:-}" == "--json" ]]; then
+    echo "$inventory" | jq .
+    return
+  fi
+
+  local stats
+  stats=$(echo "$inventory" | jq -r '.stats | "\(.total) agents · \(.running) running · \(.loaded) loaded · \(.scheduled) scheduled"')
+  echo "$stats"
+  echo
+
+  for group in services cron third-party; do
+    local title
+    case "$group" in
+      services)    title="YOUR SERVICES" ;;
+      cron)        title="CRON JOBS" ;;
+      third-party) title="THIRD-PARTY" ;;
+    esac
+
+    local group_jobs
+    group_jobs=$(echo "$inventory" | jq -r --arg g "$group" '[.jobs[] | select(.group == $g)] | length')
+    [[ "$group_jobs" -eq 0 ]] && continue
+
+    echo "  $title"
+    echo "$inventory" | jq -r --arg g "$group" '
+      .jobs[] | select(.group == $g) |
+      "    \(if .health == "running" then "●"
+           elif .health == "failed" then "✗"
+           elif .health == "loaded-idle" then "○"
+           else "·" end) \(.label)\(
+        if .registryMatch then " :\(.registryMatch.port)" else "" end
+      )\(
+        if .lastRunTime then
+          " [\(.lastRunTime | split("T")[0])\(
+            if .health == "running" then " running"
+            elif .lastExitStatus == 0 then " ok"
+            elif .lastExitStatus != null then " exit \(.lastExitStatus)"
+            else "" end)]"
+        else "" end
+      )"'
+    echo
+  done
+}
+
+cmd_status() {
+  local partial="${1:-}"
+  require_label status "$partial"
+  local label
+  label=$(resolve_label "$partial")
+  require_jq
+  local inventory
+  inventory=$(curl -sf "$BASE/api/inventory")
+
+  if [[ "${2:-}" == "--json" ]]; then
+    echo "$inventory" | jq --arg l "$label" '.jobs[] | select(.label == $l)'
+    return
+  fi
+
+  echo "$inventory" | jq -r --arg l "$label" --arg home "$HOME" '
+    .jobs[] | select(.label == $l) |
+    "\(.label)  \(if .health == "running" then "● running"
+                 elif .health == "failed" then "✗ failed (exit \(.lastExitStatus))"
+                 elif .health == "loaded-idle" then "○ idle"
+                 else "· not loaded" end)
+    Schedule    \(.scheduleLabel)
+    Program     \(.program | if startswith($home) then "~" + .[($home|length):] else . end)
+    \(if .workingDir then "WorkDir     \(.workingDir | if startswith($home) then "~" + .[($home|length):] else . end)" else "" end)
+    \(if .registryMatch then "Port        \(.registryMatch.port) → \(.registryMatch.url)" else "" end)
+    \(if .pid then "PID         \(.pid)" else "" end)
+    \(if .lastRunTime then "Last run    \(.lastRunTime | split(".")[0] | sub("T";" "))\(
+      if .health == "running" then " (running)"
+      elif .lastExitStatus == 0 then " (success)"
+      elif .lastExitStatus != null then " (failed)"
+      else "" end)" else "" end)
+    Stdout      \(.stdoutPath // "(none)" | if startswith($home) then "~" + .[($home|length):] else . end)
+    Stderr      \(.stderrPath // "(none)" | if startswith($home) then "~" + .[($home|length):] else . end)
+    Plist       \(.plistPath | if startswith($home) then "~" + .[($home|length):] else . end)"
+    ' | sed '/^$/d'
+}
+
+cmd_logs() {
+  local partial="${1:-}"
+  require_label logs "$partial"
+  local label
+  label=$(resolve_label "$partial")
+  local which="${2:-stdout}"
+  require_jq
+  local data
+  data=$(curl -sf "$BASE/api/$(jq -rn --arg l "$label" '$l|@uri')/log?which=$which&lines=80")
+  local path
+  path=$(echo "$data" | jq -r '.path // ""')
+  local log
+  log=$(echo "$data" | jq -r '.log // ""')
+
+  if [[ -n "$path" ]]; then
+    echo "# $path"
+  fi
+  if [[ -n "$log" ]]; then
+    echo "$log"
+  else
+    echo "(empty)"
+  fi
+}
+
+cmd_script() {
+  local partial="${1:-}"
+  require_label script "$partial"
+  local label
+  label=$(resolve_label "$partial")
+  require_jq
+  local data
+  data=$(curl -sf "$BASE/api/$(jq -rn --arg l "$label" '$l|@uri')/script")
+  local type
+  type=$(echo "$data" | jq -r '.type')
+
+  case "$type" in
+    direct)
+      echo "# direct: $(echo "$data" | jq -r '.program') $(echo "$data" | jq -r '.args | join(" ")')"
+      ;;
+    run-job)
+      echo "# run-job: $(echo "$data" | jq -r '.jobName')"
+      echo "# command: $(echo "$data" | jq -r '.command // empty')"
+      echo "# script:  $(echo "$data" | jq -r '.scripts[0].path')"
+      echo "$data" | jq -r '.scripts[0].content'
+      ;;
+    run-dir)
+      echo "# run-dir: $(echo "$data" | jq -r '.directory')"
+      echo "$data" | jq -r '.scripts[] | "--- \(.name) ---\n\(.content)\n"'
+      ;;
+  esac
+}
+
+cmd_action() {
+  local action="$1"
+  local label
+  label=$(resolve_label "$2")
+  require_jq
+  local encoded
+  encoded=$(jq -rn --arg l "$label" '$l|@uri')
+  local result
+  result=$(curl -sf -X POST "$BASE/api/$encoded/$action") || { echo "error: $action failed" >&2; exit 1; }
+  local ok
+  ok=$(echo "$result" | jq -r '.ok // empty')
+  if [[ "$ok" == "true" ]]; then
+    echo "$action: $label ok"
+  else
+    echo "error: $(echo "$result" | jq -r '.error // "unknown"')" >&2
+    exit 1
+  fi
+}
+
+cmd_audit() {
+  require_jq
+
+  # Server is the single source of audit truth (GET /api/audit).
+  # Exit code reflects COMPLETION, not findings: a finished audit with
+  # incomplete=[] exits 0 even when it reports issues. Nonzero means the
+  # server is unreachable or at least one check could not complete.
+  local data
+  data=$(curl -sf "$BASE/api/audit") || { echo "error: cannot reach tarmac at $BASE" >&2; exit 1; }
+
+  if [[ "${1:-}" == "--json" ]]; then
+    echo "$data" | jq .
+    local incomplete_n
+    incomplete_n=$(echo "$data" | jq '.incomplete | length')
+    [[ "$incomplete_n" -eq 0 ]] || exit 1
+    return 0
+  fi
+
+  local issue_count
+  issue_count=$(echo "$data" | jq '.issues | length')
+
+  echo "LAUNCHD AUDIT — $(date '+%Y-%m-%d %H:%M')"
+  echo
+
+  # Render each category in the same section order/format as the former bash audit.
+  _audit_section() {
+    local category="$1"
+    local title="$2"
+    local icon="$3"   # ✗ | ⚠ | ℹ
+    local with_detail="$4"  # "detail" | "label-only"
+    local rows
+    rows=$(echo "$data" | jq -r --arg c "$category" '
+      [.issues[] | select(.category == $c)] |
+      if length == 0 then empty
+      else .[] | [.label, .detail] | @tsv
+      end
+    ')
+    [[ -z "$rows" ]] && return 0
+    echo "  $title"
+    while IFS=$'\t' read -r label detail; do
+      if [[ "$with_detail" == "label-only" || -z "$detail" ]]; then
+        echo "    $icon $label"
+      else
+        echo "    $icon $label — $detail"
+      fi
+    done <<< "$rows"
+    echo
+  }
+
+  _audit_section "failed"              "FAILED" "✗" detail
+  _audit_section "stale"               "STALE" "⚠" detail
+  _audit_section "stale-code"          "STALE CODE (commit newer than running process)" "⚠" detail
+  _audit_section "idle"                "IDLE (keepAlive expected running)" "⚠" detail
+  _audit_section "unregistered-listener" "UNREGISTERED LISTENERS (port not in registry)" "ℹ" detail
+  _audit_section "no-log-path"         "NO LOG PATH" "ℹ" label-only
+  _audit_section "dangling"            "DANGLING (script/program missing)" "⚠" detail
+  _audit_section "orphaned"            "ORPHANED PLISTS (not loaded)" "⚠" detail
+  _audit_section "sustained-failures"  "SUSTAINED FAILURES (3+ consecutive in jobs.jsonl)" "✗" detail
+  _audit_section "node-version-drift"  "NODE VERSION DRIFT" "⚠" detail
+  _audit_section "rotation-health"     "ROTATION HEALTH (jobs log past rotation ceiling)" "⚠" detail
+
+  local incomplete
+  incomplete=$(echo "$data" | jq -r '.incomplete[]?' )
+  if [[ -n "$incomplete" ]]; then
+    echo "  INCOMPLETE CHECKS"
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      echo "    ⚠ $name — check could not complete"
+    done <<< "$incomplete"
+    echo
+  fi
+
+  if [[ "$issue_count" -eq 0 && -z "$incomplete" ]]; then
+    echo "  No issues found."
+    echo
+  fi
+
+  # Summary line — same shape as before (total/running/loaded/scheduled).
+  echo "$data" | jq -r '.summary | "  \(.total) agents · \(.running) running · \(.loaded) loaded · \(.scheduled) scheduled"'
+
+  local incomplete_n
+  incomplete_n=$(echo "$data" | jq '.incomplete | length')
+  [[ "$incomplete_n" -eq 0 ]] || exit 1
+}
+
+# --- Main ---
+
+case "${1:-}" in
+  list)     shift; cmd_list "$@" ;;
+  audit)     shift; cmd_audit "$@" ;;
+  status)   shift; cmd_status "$@" ;;
+  logs|log) shift; cmd_logs "$@" ;;
+  script)   shift; cmd_script "$@" ;;
+  start)    shift; require_label start "${1:-}"; cmd_action start "$1" ;;
+  stop)     shift; require_label stop "${1:-}"; cmd_action stop "$1" ;;
+  restart)  shift; require_label restart "${1:-}"; cmd_action restart "$1" ;;
+  run)      shift; require_label run "${1:-}"; cmd_action run "$1" ;;
+  -V|--version|version) echo "tarmac $VERSION" ;;
+  -h|--help|help|"") usage ;;
+  *)        echo "unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac

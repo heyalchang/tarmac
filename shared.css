@@ -1,0 +1,12 @@
+/* Shared by launchd.html and mobile.html. Pages override palette and fonts in their own :root. */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --text: #d4d4d4;
+  --muted: #666;
+  --accent: #4a9eff;
+  --up: #3fb950;
+  --down: #f85149;
+  --warn: #d29922;
+  --idle: #555;
+}
